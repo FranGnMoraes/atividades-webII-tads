@@ -1,0 +1,74 @@
+@base = http://localhost:3009
+
+### 1. Cadastrar com senha (o código de verificação aparece no console ou chega por e-mail)
+POST {{base}}/users
+Content-Type: application/json
+
+{ "name": "Fernando", "email": "fernando@ifrs.edu.br", "password": "password123" }
+
+### 2. Listar usuários (verified: false, sem senha)
+GET {{base}}/users
+
+### 3. Verificar conta — troque pelo código recebido no console
+POST {{base}}/users/verify
+Content-Type: application/json
+
+{ "email": "fernando@ifrs.edu.br", "code": "123456" }
+
+### 4. Login etapa 1: envia código 2FA por e-mail/console e devolve challengeId
+# @name login
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "email": "fernando@ifrs.edu.br", "password": "password123" }
+
+### 5. Login etapa 2: valida código 2FA e devolve token de sessão
+# @name verify2fa
+POST {{base}}/auth/2fa/verify
+Content-Type: application/json
+
+{ "challengeId": "{{login.response.body.challengeId}}", "code": "123456" }
+
+### 6. Rota protegida GET /me com Bearer token
+GET {{base}}/me
+Authorization: Bearer {{verify2fa.response.body.token}}
+
+### 7. Histórico de tentativas (CQRS leitura com filtro e paginação)
+GET {{base}}/auth/attempts?email=&status=&page=1&pageSize=10
+
+### Histórico filtrado por status SUCCESS
+GET {{base}}/auth/attempts?status=SUCCESS&page=1&pageSize=5
+
+### --- Erros de segurança e regras de negócio ---
+
+### Login com senha errada -> 401
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "email": "fernando@ifrs.edu.br", "password": "errada" }
+
+### Login com e-mail inexistente -> mesma mensagem 401 (sem user enumeration)
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "email": "ninguem@ifrs.edu.br", "password": "password123" }
+
+### GET /me sem token -> 401
+GET {{base}}/me
+
+### --- Erros de formato barrados pelo Zod (400) ---
+
+### Cadastro com senha curta e e-mail inválido -> 400
+POST {{base}}/users
+Content-Type: application/json
+
+{ "name": "Ana", "email": "sem-arroba", "password": "123" }
+
+### Verificação 2FA com código não numérico -> 400
+POST {{base}}/auth/2fa/verify
+Content-Type: application/json
+
+{ "challengeId": "qualquer", "code": "12ab" }
+
+### Query de tentativas com status e pageSize inválidos -> 400
+GET {{base}}/auth/attempts?status=OUTRO&page=0&pageSize=999

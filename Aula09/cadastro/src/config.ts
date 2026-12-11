@@ -1,0 +1,85 @@
+import { z } from 'zod';
+import type { SmtpConfig } from './adapters/email/NodemailerEmailSender.js';
+
+/**
+ * HEXAGONAL: o `.env` também é uma entrada vinda de fora do hexágono —
+ * tudo nele é string (ou ausente). Este arquivo faz parte da composition
+ * root: valida o ambiente UMA vez, na inicialização, e entrega objetos já
+ * tipados para os adaptadores e casos de uso.
+ *
+ * Se a configuração estiver errada, a aplicação nem sobe (fail fast), em
+ * vez de quebrar só quando o primeiro usuário tentar se cadastrar ou logar.
+ */
+export const envSchema = z.object({
+  PORT: z.coerce.number().int().positive().default(3009),
+  EMAIL_STRATEGY: z.enum(['console', 'nodemailer']).default('console'),
+  REDIS_URL: z
+    .string()
+    .trim()
+    .min(1)
+    .refine(
+      (value) => value.startsWith('redis://') || value.startsWith('rediss://'),
+      'REDIS_URL deve começar com redis:// ou rediss://',
+    ),
+  TWO_FACTOR_TTL_SECONDS: z.coerce.number().int().positive().default(60),
+  SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(1800),
+  MAX_CODE_ATTEMPTS: z.coerce.number().int().positive().default(5),
+});
+
+// Só é exigido quando EMAIL_STRATEGY=nodemailer.
+const smtpSchema = z
+  .object({
+    SMTP_HOST: z.string().min(1),
+    SMTP_PORT: z.coerce.number().int().positive().default(587),
+    SMTP_SECURE: z.stringbool().default(false),
+    SMTP_USER: z.string().min(1),
+    SMTP_PASS: z.string().min(1),
+    EMAIL_FROM: z.string().min(1).default('Cadastro <no-reply@example.com>'),
+  })
+  .transform((env): SmtpConfig => ({
+    host: env.SMTP_HOST,
+    port: env.SMTP_PORT,
+    secure: env.SMTP_SECURE,
+    user: env.SMTP_USER,
+    pass: env.SMTP_PASS,
+    from: env.EMAIL_FROM,
+  }));
+
+export type AppConfig = {
+  port: number;
+  redisUrl: string;
+  twoFactorTtlSeconds: number;
+  sessionTtlSeconds: number;
+  maxCodeAttempts: number;
+  email: { strategy: 'console' } | { strategy: 'nodemailer'; smtp: SmtpConfig };
+};
+
+export function parseConfig(env: NodeJS.ProcessEnv): AppConfig {
+  const base = envSchema.parse(env);
+  const email: AppConfig['email'] =
+    base.EMAIL_STRATEGY === 'nodemailer'
+      ? { strategy: 'nodemailer', smtp: smtpSchema.parse(env) }
+      : { strategy: 'console' };
+
+  return {
+    port: base.PORT,
+    redisUrl: base.REDIS_URL,
+    twoFactorTtlSeconds: base.TWO_FACTOR_TTL_SECONDS,
+    sessionTtlSeconds: base.SESSION_TTL_SECONDS,
+    maxCodeAttempts: base.MAX_CODE_ATTEMPTS,
+    email,
+  };
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
+  try {
+    return parseConfig(env);
+  } catch (err) {
+    if (err instanceof z.ZodError) {
+      console.error(`Configuração inválida no .env:\n${z.prettifyError(err)}`);
+    } else {
+      console.error('Erro ao carregar configuração:', err);
+    }
+    process.exit(1);
+  }
+}
